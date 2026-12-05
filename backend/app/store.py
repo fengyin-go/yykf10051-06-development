@@ -31,6 +31,43 @@ class Store:
         return sqlite3.connect(self.path, timeout=10)
 
     @contextmanager
+    def write_txn(self):
+        """跨模块写入事务：同一连接内可整体写回多个模块的 JSON 记录。
+
+        活动事务期间 ``rows()`` 始终从该连接读取，``put_records()``
+        的 UPSERT 对同事务后续读取可见，提交时一次性落盘。
+        """
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            token = self.active.set((db, None, None))
+            try:
+                yield db
+            finally:
+                self.active.reset(token)
+
+    def put_records(self, module: str, records: list[dict]) -> None:
+        """整体写回某个模块的记录；在活动事务内复用同一连接。"""
+        payload = json.dumps(records, ensure_ascii=False)
+        active = self.active.get()
+        if active is not None:
+            db, _current, _records = active
+            db.execute(
+                "INSERT INTO modules(name, records) VALUES (?, ?) "
+                "ON CONFLICT(name) DO UPDATE SET records = excluded.records",
+                (module, payload),
+            )
+            return
+        with closing(self.connect()) as db, db:
+            db.execute(
+                "INSERT INTO modules(name, records) VALUES (?, ?) "
+                "ON CONFLICT(name) DO UPDATE SET records = excluded.records",
+                (module, payload),
+            )
+
+    def next_id(self, module: str) -> int:
+        return max((int(row.get("id", 0) or 0) for row in self.rows(module)), default=0) + 1
+
+    @contextmanager
     def edit(self, module):
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")

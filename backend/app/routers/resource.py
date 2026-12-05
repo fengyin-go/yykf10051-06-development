@@ -85,6 +85,24 @@ def get_entry(module: str, entry_id: int) -> dict[str, Any]:
 @router.post("/{module}", response_model=ActionResult)
 def create_entry(module: str, payload: EntryPayload) -> ActionResult:
     service = require_service(module)
+    # 平整度模块收到“实测起止桩号 + IRI”的分段导入报文时，走仪器导入/重叠核对领域，
+    # 与专用 /api/roughness/import 同一套逻辑（兼容通用登记入口）。
+    if module == "roughness":
+        from app.services.flatness import FlatnessError, import_instrument
+        from app.services.flatness import _looks_like_import
+
+        if _looks_like_import(payload.values):
+            try:
+                result = import_instrument(payload.values)
+            except FlatnessError as exc:
+                return ActionResult(ok=False, message=str(exc))
+            if not result.get("ok"):
+                return ActionResult(ok=False, message=result.get("message", "仪器记录导入失败"))
+            return ActionResult(
+                ok=True,
+                message=result.get("message", "仪器记录已导入"),
+                entry=result.get("file"),
+            )
     entry, missing = service.create_entry(payload.values)
     if missing:
         return ActionResult(ok=False, message=f"缺少必填字段：{'、'.join(missing)}")
@@ -94,5 +112,5 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    entry, message = service.run_action(entry_id, payload.action.strip(), payload.remark)
     return ActionResult(ok=entry is not None, message=message, entry=entry)

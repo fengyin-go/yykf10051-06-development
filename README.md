@@ -71,6 +71,55 @@ npm run dev
 | 完工验收 | `accept` | 完工验收 | 验收编号、养护方案、验收日期 |
 | 费用台账 | `budget` | 费用台账 | 台账编号、费用类别、发生金额 |
 
+## 分段平整度导入与重叠评级轮次
+
+平整度模块在通用台账之外新增了**仪器记录上传 → 分段测段凭据 → 路况评级送审轮次 → 签字回执**的闭环，
+核心规则：
+
+- 每份仪器文件按「车道 + 各测段起止桩号 + IRI」的内容指纹去重；**换文件名重传同一份文件只增加别名，
+  不产生新的采集依据或读数轮次**。
+- 桩号统一换算为米（`K6+150` = 6150 米）。同一车道多份文件的重叠区间按端点切分台账，
+  并集有效长度中**重叠距离只计一次**，但每一份读数都作为候选凭据保留、可分别回查。
+- 首份文件导入后自动在 `grade` 路况评级送审清单生成一条「拟确认」轮次（只依据首次数据）；
+  补传文件可挂到打开中的轮次，评级员逐段（或按首次/最新策略）裁定重叠段采纳哪份记录。
+- 签字固化**签字回执**：本轮采纳的每段桩号区间、长度、IRI、来源凭据编号，以及重叠段的
+  「本轮已采纳版本 vs 另一次测得版本」；已签评级可完整还原本轮明细，平整度侧可按轮次号/桩号
+  检索该轮全部原测段。评级员也可「要求重新核对」退回轮次。
+
+### 主要接口
+
+| 接口 | 说明 |
+| --- | --- |
+| `POST /api/roughness/import` | 上传仪器记录（JSON 单测段/`segments` 列表，或 `{file_name, content}` 传 CSV/JSON/TXT 文本）；别名 `/segment-import`、`/upload` |
+| `GET /api/roughness/files?lane=&keyword=` | 已接收仪器采集依据（含指纹、别名、测段） |
+| `GET /api/roughness/segments?keyword=&lane=&round_id=&file_id=` | 检索仪器原测段（可按评级轮次过滤） |
+| `GET /api/roughness/coverage?lane=K6东行` | 并集覆盖长度、重叠长度与重叠两份读数 |
+| `GET /api/grade/rounds` | 路况评级送审轮次清单 |
+| `GET /api/grade/{id}/reconciliation` | 打开拟确认记录：来源凭据、切分台账、候选与回执 |
+| `POST /api/grade/{id}/supplement` | 评级员打开记录后上传补传文件 |
+| `POST /api/grade/{id}/sign` | 签字；body 可带 `decision: {"6150-6200": "RF-0002"}`、`policy: first\|latest`、`signer`、`grade` |
+| `POST /api/grade/{id}/recheck` | 要求重新核对 |
+| `GET /api/grade/{id}/receipt` | 读取固化签字回执 |
+
+`POST /api/roughness`（通用登记入口）收到含起止桩号的报文时也会走同一导入领域；
+`POST /api/grade/{id}/actions` 的「评级确认」对轮次型记录等价于按首次依据签字。
+
+### 题面场景的自动化验收
+
+`backend/tests/test_flatness_overlap.py` 用领域服务完整复现：K6 东行
+`K6+000~K6+200 / IRI 2.0` 与 `K6+150~K6+250 / IRI 3.0` 两次上传 → 覆盖 250 米、
+重叠 50 米 → 第二份换文件名重传仍只有两份依据 → 签字区分采纳 `RF-0002` 与另测 `RF-0001`
+→ 回执还原 150+100=250 米及各自 IRI → 按 `PR-0001` 检索到两条原测段；并覆盖退回核对、
+CSV/JSON 解析、手工评级记录复用等分支。运行：
+
+```bash
+cd backend && .venv/bin/pytest tests/ -q
+```
+
+前端 `/roughness` 为分段导入工作台（上传、覆盖核对、依据列表、原测段检索），
+`/grade` 为评级轮次办理台（送审清单、补传、重叠裁定、签字回执）；
+两个模块的原有通用工作台保留在 `/workbench/roughness`、`/workbench/grade`。
+
 ## 约定
 
 - 全部模块共享`frontend/src/views/WorkbenchView.vue|tsx`和一套资源路由。

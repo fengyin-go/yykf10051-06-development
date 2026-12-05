@@ -20,7 +20,7 @@
       </thead>
       <tbody>
         <tr v-for="row in moduleRows" :key="row.name">
-          <td>{{ row.name }}</td>
+          <td>{{ moduleLabel(row.name) }}</td>
           <td>{{ row.created }}</td>
           <td>{{ row.pending }}</td>
           <td>{{ row.abnormal }}</td>
@@ -44,6 +44,15 @@ const cards = ref<Overview['cards']>([])
 const moduleRows = ref<Overview['modules']>([])
 
 const state = ref<'loading' | 'ready' | 'error'>('loading')
+
+const MODULE_LABELS: Record<string, string> = {
+  roughness_file: '仪器测段文件（采集依据）',
+  rating_round: '路况评级轮次凭据',
+}
+
+function moduleLabel(name: string): string {
+  return MODULE_LABELS[name] ?? name
+}
 async function reload() {
   state.value = 'loading'
   try {
